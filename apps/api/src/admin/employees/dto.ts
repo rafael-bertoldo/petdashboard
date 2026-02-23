@@ -6,20 +6,27 @@ export class CreateEmployeeDto {
   admissionDate!: string; // ISO date
   position?: string;
   department?: string;
+  freelance?: boolean;
   salary?: number;
   commissionPercent?: number;
   notes?: string;
 }
+
+export const EMPLOYEE_STATUSES = ['active', 'inactive', 'vacation', 'medical_leave', 'other_leave'] as const;
+export type EmployeeStatus = (typeof EMPLOYEE_STATUSES)[number];
 
 export class UpdateEmployeeDto {
   name?: string;
   role?: string;
   position?: string;
   department?: string;
+  freelance?: boolean;
   salary?: number;
   commissionPercent?: number;
   notes?: string;
   active?: boolean;
+  /** Status do funcionário: active, inactive, vacation, medical_leave, other_leave */
+  status?: EmployeeStatus;
 }
 
 export class TerminateEmployeeDto {

@@ -203,20 +203,30 @@ model Consultation {
 
 // ========== HR / Admin (super_user only) ==========
 
+enum EmployeeStatus {
+  active         // ativo, pode trabalhar e acessar o sistema
+  inactive       // desligado/inativo
+  vacation       // férias (afastamento > 5 dias)
+  medical_leave  // licença médica
+  other_leave    // outro afastamento > 5 dias
+}
+
 model Employee {
-  id                String    @id @default(cuid())
-  userId            String    @unique
-  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  admissionDate     DateTime  @db.Date
-  terminationDate   DateTime? @db.Date
+  id                String         @id @default(cuid())
+  userId            String         @unique
+  user              User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  admissionDate     DateTime       @db.Date
+  terminationDate   DateTime?     @db.Date
   terminationReason String?
+  status            EmployeeStatus @default(active)
+  freelance         Boolean        @default(false)  // grooming/daycare: salary is per day
   position          String?
-  department        String?   // reception, store, grooming, daycare, hotel, clinic
-  salary            Decimal?  @db.Decimal(12, 2)
-  commissionPercent Decimal?  @db.Decimal(5, 2)
+  department        String?        // reception, store, grooming, daycare, hotel, clinic
+  salary            Decimal?       @db.Decimal(12, 2)  // monthly or per day when freelance
+  commissionPercent Decimal?      @db.Decimal(5, 2)
   notes             String?
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
   timeEntries       TimeEntry[]
   absences          Absence[]
 }

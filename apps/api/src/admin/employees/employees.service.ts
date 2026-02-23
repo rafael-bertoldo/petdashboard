@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
@@ -11,15 +11,51 @@ import {
 export class EmployeesService {
   constructor(private prisma: PrismaService) {}
 
-  async findAll(includeTerminated = false) {
-    const where = includeTerminated ? {} : { user: { active: true } };
-    return this.prisma.employee.findMany({
-      where,
-      include: {
-        user: { select: { id: true, email: true, name: true, role: true, active: true } },
-      },
-      orderBy: { admissionDate: 'desc' },
-    });
+  async findAll(opts: {
+    includeTerminated?: boolean;
+    page?: number;
+    limit?: number;
+    sortBy?: string;
+    sortOrder?: 'asc' | 'desc';
+    search?: string;
+  } = {}) {
+    const {
+      includeTerminated = false,
+      page = 1,
+      limit = 10,
+      sortBy = 'admissionDate',
+      sortOrder = 'desc',
+      search,
+    } = opts;
+    const where: { status?: { not: string }; user?: { name: { contains: string; mode: 'insensitive' } } } = includeTerminated
+      ? {}
+      : { status: { not: 'inactive' } };
+    if (search && search.trim()) {
+      where.user = { name: { contains: search.trim(), mode: 'insensitive' } };
+    }
+    const orderBy =
+      sortBy === 'name'
+        ? { user: { name: sortOrder } }
+        : sortBy === 'department'
+          ? { department: sortOrder }
+          : sortBy === 'status'
+            ? { status: sortOrder }
+            : { admissionDate: sortOrder };
+    const skip = Math.max(0, (page - 1) * limit);
+    const take = Math.min(100, Math.max(1, limit));
+    const [list, total] = await Promise.all([
+      this.prisma.employee.findMany({
+        where,
+        include: {
+          user: { select: { id: true, email: true, name: true, role: true, active: true } },
+        },
+        orderBy,
+        skip,
+        take,
+      }),
+      this.prisma.employee.count({ where }),
+    ]);
+    return { data: Array.isArray(list) ? list : [], total };
   }
 
   async findOne(id: string) {
@@ -34,10 +70,47 @@ export class EmployeesService {
   }
 
   async create(dto: CreateEmployeeDto) {
+    const email = dto.email.trim().toLowerCase();
+    const existingUser = await this.prisma.user.findUnique({
+      where: { email },
+      include: { employee: true },
+    });
+    if (existingUser) {
+      if (existingUser.employee) {
+        throw new ConflictException('Este e-mail já está cadastrado como funcionário.');
+      }
+      // Usuário existe mas não tem Employee: vincular como funcionário para aparecer na lista
+      const hashedPassword = await bcrypt.hash(dto.password, 10);
+      await this.prisma.user.update({
+        where: { id: existingUser.id },
+        data: {
+          name: dto.name.trim(),
+          role: dto.role,
+          password: hashedPassword,
+          active: true,
+        },
+      });
+      return this.prisma.employee.create({
+        data: {
+          userId: existingUser.id,
+          admissionDate: new Date(dto.admissionDate),
+          status: 'active',
+          freelance: dto.freelance ?? false,
+          position: dto.position,
+          department: dto.department,
+          salary: dto.salary != null ? dto.salary : null,
+          commissionPercent: dto.commissionPercent != null ? dto.commissionPercent : null,
+          notes: dto.notes,
+        },
+        include: {
+          user: { select: { id: true, email: true, name: true, role: true, active: true } },
+        },
+      });
+    }
     const hashedPassword = await bcrypt.hash(dto.password, 10);
     const user = await this.prisma.user.create({
       data: {
-        email: dto.email.trim().toLowerCase(),
+        email,
         name: dto.name.trim(),
         password: hashedPassword,
         role: dto.role,
@@ -48,6 +121,8 @@ export class EmployeesService {
       data: {
         userId: user.id,
         admissionDate: new Date(dto.admissionDate),
+        status: 'active',
+        freelance: dto.freelance ?? false,
         position: dto.position,
         department: dto.department,
         salary: dto.salary != null ? dto.salary : null,
@@ -62,26 +137,32 @@ export class EmployeesService {
 
   async update(id: string, dto: UpdateEmployeeDto) {
     const employee = await this.findOne(id);
-    if (dto.position !== undefined || dto.department !== undefined || dto.salary !== undefined || dto.commissionPercent !== undefined || dto.notes !== undefined) {
-      await this.prisma.employee.update({
-        where: { id },
-        data: {
-          position: dto.position,
-          department: dto.department,
-          salary: dto.salary != null ? dto.salary : undefined,
-          commissionPercent: dto.commissionPercent != null ? dto.commissionPercent : undefined,
-          notes: dto.notes,
-        },
-      });
+    const userData: { name?: string; role?: string; active?: boolean } = {};
+    if (dto.name !== undefined) userData.name = dto.name.trim();
+    if (dto.role !== undefined) userData.role = dto.role;
+    if (dto.status !== undefined) {
+      userData.active = dto.status === 'active';
+    } else if (dto.active !== undefined) {
+      userData.active = dto.active;
     }
-    if (dto.name !== undefined || dto.role !== undefined || dto.active !== undefined) {
+    if (Object.keys(userData).length > 0) {
       await this.prisma.user.update({
         where: { id: employee.userId },
-        data: {
-          ...(dto.name !== undefined && { name: dto.name.trim() }),
-          ...(dto.role !== undefined && { role: dto.role }),
-          ...(dto.active !== undefined && { active: dto.active }),
-        },
+        data: userData,
+      });
+    }
+    const employeeData: Record<string, unknown> = {};
+    if (dto.position !== undefined) employeeData.position = dto.position;
+    if (dto.department !== undefined) employeeData.department = dto.department;
+    if (dto.freelance !== undefined) employeeData.freelance = dto.freelance;
+    if (dto.salary !== undefined) employeeData.salary = dto.salary;
+    if (dto.commissionPercent !== undefined) employeeData.commissionPercent = dto.commissionPercent;
+    if (dto.notes !== undefined) employeeData.notes = dto.notes;
+    if (dto.status !== undefined) employeeData.status = dto.status;
+    if (Object.keys(employeeData).length > 0) {
+      await this.prisma.employee.update({
+        where: { id },
+        data: employeeData,
       });
     }
     return this.findOne(id);
@@ -94,6 +175,7 @@ export class EmployeesService {
       data: {
         terminationDate: new Date(dto.terminationDate),
         terminationReason: dto.terminationReason,
+        status: 'inactive',
       },
     });
     await this.prisma.user.update({
